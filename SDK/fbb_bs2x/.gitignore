@@ -1,2 +1,30 @@
 .vscode
+# 构建输出；重要实验应另行归档实际固件及对应 ELF、map、构建日志
 src/output
+
+# 工具分析数据目录，具体生成工具及用途尚待确认
+src/analyzerJson
+
+# 二进制中间目录：包含启动镜像、分区/NV 数据、库和调试数据等
+# 可能同时包含官方预置依赖，不应仅因被忽略就整体删除或取消跟踪
+# 相关文件名：flashboot_sign_a.bin、flashboot_sign_b.bin（已跟踪，修改仍会显示）
+src/interim_binary
+
+# 编译输出日志，用于排查编译警告、错误；关键实验日志另行归档
+src/build.log
+
+# Python 字节码缓存，例如 build_utils.cpython-311.pyc；有源码时可重新生成
+# 当前文件名：fota_format_st.cpython-311.pyc、build_upg_pkg.cpython-311.pyc、
+# conf_parser.cpython-311.pyc、build_utils.cpython-311.pyc、generate_data_stream.cpython-311.pyc、
+# nv_binary.cpython-311.pyc、parse_msgdefs.cpython-311.pyc
+__pycache__
+
+# HiSpark 工程配置，可能包含本机路径；复现构建所需参数应另行记录
+# 当前文件名：Remake.hiproj（已跟踪，不因本规则自动停止跟踪）
+*.hiproj
+
+# Windows 安全镜像工具的 Python 原生扩展（不是 Python 字节码缓存）
+# build/cmake/build_sign.cmake 在 GEN_SEC_BIN 启用时，将
+# ${COMPILER_ROOT}/lib/sec/${IMAGE_VERSION}/libsec_image.pyd 复制到以下通用位置，
+# 随后使用 --enable_sec 生成安全镜像。只忽略复制副本，保留版本目录中的源库
+/src/tools/bin/compiler/riscv/cc_riscv32_musl_b010/cc_riscv32_musl_fp_win/lib/sec/libsec_image.pyd

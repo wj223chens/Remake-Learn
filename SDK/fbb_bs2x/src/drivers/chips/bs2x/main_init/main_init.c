@@ -1,7 +1,7 @@
 /**
  * Copyright (c) HiSilicon (Shanghai) Technologies Co., Ltd. 2022-2023. All rights reserved.
  *
- * Description: Application core main init function \n
+ * Description: Application core os initialize interface for standard \n
  *
  * History: \n
  * 2022-07-27, Create file. \n
@@ -48,6 +48,7 @@
 #include "los_init_pri.h"
 #include "los_hw.h"
 #include "oam_trace.h"
+
 #if (ENABLE_LOW_POWER == YES)
 #include "pmu_interrupt.h"
 #include "pm.h"
@@ -64,9 +65,6 @@
 #include "drv_pmp.h"
 #include "patch.h"
 #include "preserve.h"
-#ifdef CONFIG_DRIVER_SUPPORT_DMA
-#include "dma.h"
-#endif
 #if defined(SUPPORT_CFBB_UPG) || defined(CONFIG_BT_UPG_ENABLE) || defined(CONFIG_SLE_UPG_ENABLE)
 #include "partition.h"
 #include "upg.h"
@@ -117,7 +115,6 @@ static uint64_t g_irq_end_time = 0;
 #define CPU_TRACE_CLK_REG        0x5200410c
 #define CPU_TRACE_CLK_VAL        0x1ff
 
-#define PMP_REGION0_END         0x10000
 #define PMP_REGION1_END         0x40000
 #define PMP_REGION2_END         0x58000
 #define PMP_REGION3_END         0x20000000
@@ -131,19 +128,7 @@ static uint64_t g_irq_end_time = 0;
 #define PMP_REGION7_END         0x90180000
 #endif
 
-#define _4K                             0x1000
-#define _32K                            0x8000
-#define _64K                            0x10000
-#define CHIP_SIZE                       0x3ffff
-#define SPI_CMD_UNSUPPORT               {0x0, 0x0, 0x0, 0x1}
-#define FLASH_GD25LE40                  0x1360C8
-#define FLASH_GD25LE80                  0x1460C8
-#define FLASH_X155020                   0x155020
-#define FLASH_SIZE_512KB                0x80000
-#define FLASH_SIZE_1MB                  0x100000
-
 typedef enum {
-    PMP_UNDEF_ID0,
     PMP_ROM_ID1,
     PMP_ITCM_ID2,
     PMP_UNDEF_MEM_ID3,
@@ -156,6 +141,7 @@ typedef enum {
 
 #ifdef SUPPORT_CHIP_N1200
 typedef unsigned int (* osal_irq_hook)(unsigned int);
+
 void osal_hook_register(osal_irq_hook restore, osal_irq_hook lock, osal_irq_hook unlock);
 
 __attribute__((section(".PMRAMCODE"))) unsigned int os_irq_restore(unsigned int irq_status)
@@ -211,7 +197,7 @@ __attribute__((section(".PMRAMCODE"))) unsigned int os_irq_unlock(unsigned int i
 }
 #endif
 
-#if defined(CONFIG_SUPPORT_NFC_SERVICE)
+#ifdef CONFIG_SUPPORT_NFC_SERVICE
 void NFC_Init(void);
 #endif
 
@@ -225,11 +211,6 @@ void NFC_Init(void);
 static void app_mpu_enable(void)
 {
     pmp_conf_t region_attr[MAX_REGION_NUM] = {
-         /* undef mem pmp */
-        {
-            PMP_UNDEF_ID0, PMP_REGION0_END, 0,
-            { PMPCFG_NO_ACCESS, PMPCFG_ADDR_MATCH_TOR, true, PMP_ATTR_NO_BUFFERABLE_AND_NO_CACHEABLE },
-        },
         /* rom pmp */
         {
             PMP_ROM_ID1, PMP_REGION1_END, 0,
@@ -243,7 +224,7 @@ static void app_mpu_enable(void)
         /* undef mem region */
         {
             PMP_UNDEF_MEM_ID3, PMP_REGION3_END, 0,
-            { PMPCFG_NO_ACCESS, PMPCFG_ADDR_MATCH_TOR, true, PMP_ATTR_DEVICE_NO_BUFFERABLE },
+            { PMPCFG_RW_NEXECUTE, PMPCFG_ADDR_MATCH_TOR, true, PMP_ATTR_DEVICE_NO_BUFFERABLE },
         },
         /* dtcm: .data .bss .stack .heap */
         {
@@ -258,12 +239,12 @@ static void app_mpu_enable(void)
         /* sfc code region */
         {
             PMP_SFC_IDX6, PMP_REGION6_END, 0,
-            { PMPCFG_READ_ONLY_EXECUTE, PMPCFG_ADDR_MATCH_TOR, true, PMP_ATTR_WRITEBACK_RWALLOCATE },
+            { PMPCFG_RW_EXECUTE, PMPCFG_ADDR_MATCH_TOR, true, PMP_ATTR_WRITEBACK_RWALLOCATE },
         },
         /* nv data */
         {
             PMP_BT_SEC_IDX7, PMP_REGION7_END, 0,
-            { PMPCFG_READ_ONLY_NEXECUTE, PMPCFG_ADDR_MATCH_TOR, true, PMP_ATTR_NO_CACHEABLE_AND_BUFFERABLE },
+            { PMPCFG_RW_NEXECUTE, PMPCFG_ADDR_MATCH_TOR, true, PMP_ATTR_NO_CACHEABLE_AND_BUFFERABLE },
         },
     };
     uapi_pmp_config((pmp_conf_t *)region_attr, MAX_REGION_NUM);
@@ -320,6 +301,21 @@ static void watchdog_init(void)
 #endif
 }
 
+static bool pmu_control_pin_reset_enable(pin_t pin)  
+{  
+    uapi_pin_set_mode(pin, 0);  
+    uapi_pin_set_pull(pin, PIN_PULL_UP);  
+#if defined(CONFIG_PINCTRL_SUPPORT_IE)  
+    uapi_pin_set_ie(pin, PIN_IE_1);  
+#endif  
+    reg16_setbit(0x5702C51C, 0x0);  
+    reg16_setbits(0x5702C51C, 0x4, 0x5, (uint8_t)pin);  
+    uapi_tcxo_delay_ms(5);  
+    reg16_clrbit(0x5702C51C, 0x0);  
+    return true;  
+} 
+
+
 static void app_upg_init(void)
 {
 #if defined(SUPPORT_CFBB_UPG) || defined(CONFIG_BT_UPG_ENABLE) || defined(CONFIG_SLE_UPG_ENABLE)
@@ -329,6 +325,9 @@ static void app_upg_init(void)
     upg_func.serial_putc = NULL;
     (void)uapi_upg_init(&upg_func);
     uapi_partition_init();
+#endif
+#if defined(CONFIG_BT_UPG_ENABLE) || defined(CONFIG_SLE_UPG_ENABLE)
+    uapi_upgrade_init();
 #endif
 }
 
@@ -343,7 +342,7 @@ void bt_em_mem_enanble(void)
     regw_setbits(M_CTL_RB_BASE, DTCM_SHARE_MODE, SHARE_MODE_GT, 0x2, 0x3);
 }
 
-#if defined(CONFIG_SUPPORT_NFC_SERVICE)
+#ifdef CONFIG_SUPPORT_NFC_SERVICE
 static void nfc_soft_reset(void)
 {
     reg_setbit(NFC_SOFT_RST, 0, 0);
@@ -360,6 +359,7 @@ static void ota_extern_flash_init(void)
     uapi_flash_read_id(0, &manufacture_id);
     flash_save_manufacturer(0, manufacture_id);
 #endif
+    pmu_control_pin_reset_enable(21);
 }
 
 #ifdef SUPPORT_SLP_CLIENT
@@ -374,64 +374,9 @@ static void slp_client_init(void)
 }
 #endif
 
-#if defined(SUPPORT_CHIP_N1200) && defined(SUPPORT_REMOTE_LIB)
-static flash_cmd_execute_t g_flash_gd_bus_enable[] = {
-    { FLASH_CMD_TYPE_CMD,         1, { 0x6 }},
-    { FLASH_CMD_TYPE_PROCESSING,  3, { 0x05, 0, 0x0 } },
-    { FLASH_CMD_TYPE_CMD,         3, { 0x1, 0x0, 0x2 } },
-    { FLASH_CMD_TYPE_END,         0, { 0x0 }}
-};
-
-static spi_opreation_t g_flash_common_read_cmds[] = {
-    {SPI_CMD_SUPPORT, 0x03, 0x0, 0x0},
-    {SPI_CMD_SUPPORT, 0x0B, 0x0, 0x1},
-    {SPI_CMD_SUPPORT, 0x3B, 0x1, 0x1},
-    {SPI_CMD_SUPPORT, 0xBB, 0x2, 0x1},
-    {SPI_CMD_SUPPORT, 0x6B, 0x5, 0x1},
-    {SPI_CMD_SUPPORT, 0xEB, 0x6, 0x3}
-};
-
-static spi_opreation_t g_flash_common_write_cmds[] = {
-    {SPI_CMD_SUPPORT, 0x0, 0x0, 0},
-    {SPI_CMD_SUPPORT, 0x02, 0x0, 0},
-    SPI_CMD_UNSUPPORT,
-    SPI_CMD_UNSUPPORT,
-    {SPI_CMD_SUPPORT, 0x32, 0x5, 0},
-    SPI_CMD_UNSUPPORT,
-};
-
-static spi_opreation_t g_flash_common_erase_cmds[] = {
-    {SPI_CMD_SUPPORT, 0xC7, 0x0, CHIP_SIZE},
-    {SPI_CMD_SUPPORT, 0xD8, 0x0, _64K},
-    {SPI_CMD_SUPPORT, 0x52, 0x0, _32K},
-    {SPI_CMD_SUPPORT, 0x20, 0x0, _4K}
-};
-
-static flash_spi_info_t g_flash_spi_info[] = {
-    { FLASH_GD25LE40, FLASH_SIZE_512KB, 4,
-        (spi_opreation_t *)g_flash_common_read_cmds, (spi_opreation_t *)g_flash_common_write_cmds,
-        (spi_opreation_t *)g_flash_common_erase_cmds, (flash_cmd_execute_t *)g_flash_gd_bus_enable },
-    { FLASH_GD25LE80, FLASH_SIZE_1MB, 4,
-        (spi_opreation_t *)g_flash_common_read_cmds, (spi_opreation_t *)g_flash_common_write_cmds,
-        (spi_opreation_t *)g_flash_common_erase_cmds, (flash_cmd_execute_t *)g_flash_gd_bus_enable },
-    { FLASH_X155020, FLASH_SIZE_1MB, 4,
-        (spi_opreation_t *)g_flash_common_read_cmds, (spi_opreation_t *)g_flash_common_write_cmds,
-        (spi_opreation_t *)g_flash_common_erase_cmds, (flash_cmd_execute_t *)g_flash_gd_bus_enable },
-};
-
-static void sfc_set_flash_spi_infos(void)
-{
-    sfc_port_set_flash_spi_infos((flash_spi_info_t *)g_flash_spi_info,
-                                 sizeof(g_flash_spi_info) / sizeof(flash_spi_info_t));
-}
-#endif
-
 static void chip_hw_init(void)
 {
     uapi_tcxo_init();
-#if defined(SUPPORT_CHIP_N1200) && defined(SUPPORT_REMOTE_LIB)
-    sfc_set_flash_spi_infos();
-#endif
     sfc_flash_config_t sfc_cfg = {
         .read_type = FAST_READ_QUAD_OUTPUT,
         .write_type = PAGE_PROGRAM,
@@ -440,7 +385,10 @@ static void chip_hw_init(void)
     };
     uapi_sfc_init(&sfc_cfg);
     uapi_systick_init();
-
+#ifdef XO_32M_CALI
+    uapi_efuse_init();
+    calibration_xo_core_ctrim_init();
+#endif
 #ifdef PRE_ASIC
     pmu_init();
     clocks_init();
@@ -459,10 +407,14 @@ static void chip_hw_init(void)
     uapi_pin_init();
     hardware_config_init();
 #endif
+    uapi_nv_init();
+    /* nv init must be before nv_upg_upgrade_task_process */
+    (void)nv_upg_upgrade_task_process();
 
 #ifdef SW_UART_DEBUG
     sw_debug_uart_init(SW_UART_BAUDRATE);
-    osal_printk("Debug uart init succ! flash length:0x%x, version: %s\r\n", FLASH_LEN, APPLICATION_VERSION_STRING);
+    osal_printk("Debug uart init succ:%x\r\n", FLASH_LEN);
+    osal_printk("version: %s\r\n", APPLICATION_VERSION_STRING);
     print_system_boot_status();
 #endif
 
@@ -472,10 +424,6 @@ static void chip_hw_init(void)
     /* Init pmu interrupts, sleep and wakeup interrupts are included. */
     pmu_init_interrupts();
     uapi_pm_lpc_init();
-#endif
-#ifdef CONFIG_DRIVER_SUPPORT_DMA
-    uapi_dma_init();
-    uapi_dma_open();
 #endif
     ota_extern_flash_init();
 }
@@ -498,18 +446,9 @@ static void chip_sw_init(void)
 #ifdef HSO_SUPPORT
     dfx_system_init();
     hal_register_exception_dump_callback(log_exception_dump);
-#endif
     app_upg_init();
-    uapi_nv_init();
-#ifdef XO_32M_CALI
-    uapi_efuse_init();
-    calibration_xo_core_ctrim_init();
 #endif
-    /* nv init must be before nv_upg_upgrade_task_process */
-    (void)nv_upg_upgrade_task_process();
-#if defined(CONFIG_BT_UPG_ENABLE) || defined(CONFIG_SLE_UPG_ENABLE)
-    uapi_upgrade_init();
-#endif
+
     /* Enable MCPU trace */
     if (get_cpu_utils_reset_cause() != REBOOT_CAUSE_APPLICATION_STD_CHIP_WDT_FRST) {
         cpu_trace_enable_mcpu_repeat();
@@ -530,7 +469,7 @@ static void chip_rf_init(void)
     LOS_MsgChl_Init();
     bt_em_mem_enanble();
 
-#if defined(CONFIG_SUPPORT_NFC_SERVICE)
+#ifdef CONFIG_SUPPORT_NFC_SERVICE
     nfc_soft_reset();
     NFC_Init();
 #endif
@@ -544,9 +483,9 @@ static void chip_rf_init(void)
 #endif
 }
 
-static void pm_state_check(void)
-{
 #ifndef CONFIG_POWER_SUPPLY_BY_LDO
+static void pm_buck_state_check(void)
+{
     if ((readw(0x5702C110) >> 0x8) == 0) {  // buck未正常打开
         osal_printk("buck reboot.\n");
         uapi_tcxo_delay_ms(5);      // 5：delay 5ms，保证日志打出来
@@ -560,11 +499,8 @@ static void pm_state_check(void)
         writew(0x5702C984, 0xFF);
         writew(0x5702C980, 0x0);    // 主动重启
     }
-    osal_printk("Sys PM: BUCK\n");
-#else
-    osal_printk("Sys PM: LDO\n");
-#endif
 }
+#endif
 
 static uint32_t rtos_kernel_init(void)
 {
@@ -599,6 +535,7 @@ void main_init(void)
 #ifndef DEVICE_ONLY
     rl_driver_deinit();
     osal_hook_register(os_irq_restore, os_irq_lock, os_irq_unlock);
+    sfc_port_set_mutex_hook(NULL, (osal_mutex_hook)os_irq_lock, (osal_mutex_hook)os_irq_unlock);
 #endif
 #endif
     func_patch_init();
@@ -614,7 +551,9 @@ void main_init(void)
         chip_sw_init();
         chip_rf_init();
 
-        pm_state_check();
+#ifndef CONFIG_POWER_SUPPLY_BY_LDO
+        pm_buck_state_check();
+#endif
         /* rtos thread init. */
         app_os_init();
         /* rtos kernel start. */

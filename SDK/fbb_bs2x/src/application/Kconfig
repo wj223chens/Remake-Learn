@@ -18,6 +18,17 @@ config SYSTEM_CONTROL_ENABLE
     help
         This option means support system control config.
 
+# 修复重复烧录无效问题
+config BOARD_RESET_NUM
+    int
+    prompt "Board reset pin number (0-31)"
+    range 0 31
+    default 21
+    help
+        This option sets the board reset pin number.
+        The value must be between 0 and 31.
+        Default value is 21.
+
 if SYSTEM_CONTROL_ENABLE
 config POWER_SUPPLY_BY_LDO
     bool
